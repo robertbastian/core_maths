@@ -714,7 +714,7 @@ pub trait CoreFloat: Sized + Copy {
 
     /// Inverse hyperbolic sine function.
     ///
-    /// This method does not use an intrinsic in `std`, so its code is copied.
+    /// This implementation uses `libm` instead of the Rust intrinsic.
     ///
     /// # Examples
     ///
@@ -731,7 +731,7 @@ pub trait CoreFloat: Sized + Copy {
 
     /// Inverse hyperbolic cosine function.
     ///
-    /// This method does not use an intrinsic in `std`, so its code is copied.
+    /// This implementation uses `libm` instead of the Rust intrinsic.
     ///
     /// # Examples
     ///
@@ -748,7 +748,7 @@ pub trait CoreFloat: Sized + Copy {
 
     /// Inverse hyperbolic tangent function.
     ///
-    /// This method does not use an intrinsic in `std`, so its code is copied.
+    /// This implementation uses `libm` instead of the Rust intrinsic.
     ///
     /// # Examples
     ///
@@ -970,25 +970,17 @@ impl CoreFloat for f32 {
 
     #[inline]
     fn asinh(self) -> Self {
-        let ax = self.abs();
-        let ix = 1.0 / ax;
-        (ax + (ax / (Self::hypot(1.0, ix) + ix)))
-            .ln_1p()
-            .copysign(self)
+        libm::asinhf(self)
     }
 
     #[inline]
     fn acosh(self) -> Self {
-        if self < 1.0 {
-            Self::NAN
-        } else {
-            (self + ((self - 1.0).sqrt() * (self + 1.0).sqrt())).ln()
-        }
+        libm::acoshf(self)
     }
 
     #[inline]
     fn atanh(self) -> Self {
-        0.5 * ((2.0 * self) / (1.0 - self)).ln_1p()
+        libm::atanhf(self)
     }
 }
 
@@ -1198,24 +1190,96 @@ impl CoreFloat for f64 {
 
     #[inline]
     fn asinh(self) -> Self {
-        let ax = self.abs();
-        let ix = 1.0 / ax;
-        (ax + (ax / (Self::hypot(1.0, ix) + ix)))
-            .ln_1p()
-            .copysign(self)
+        libm::asinh(self)
     }
 
     #[inline]
     fn acosh(self) -> Self {
-        if self < 1.0 {
-            Self::NAN
-        } else {
-            (self + ((self - 1.0).sqrt() * (self + 1.0).sqrt())).ln()
-        }
+        libm::acosh(self)
     }
 
     #[inline]
     fn atanh(self) -> Self {
-        0.5 * ((2.0 * self) / (1.0 - self)).ln_1p()
+        libm::atanh(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CoreFloat;
+
+    #[test]
+    fn asinh_large_and_special_values() {
+        let hi_f32 = CoreFloat::asinh(f32::MAX);
+        assert!(hi_f32.is_finite());
+        assert!(CoreFloat::abs(hi_f32 - 89.415985_f32) < 1e-4);
+        assert_eq!(CoreFloat::asinh(-f32::MAX), -hi_f32);
+
+        let hi_f64 = CoreFloat::asinh(f64::MAX);
+        assert!(hi_f64.is_finite());
+        assert!(CoreFloat::abs(hi_f64 - 710.4758600739439_f64) < 1e-12);
+        assert_eq!(CoreFloat::asinh(-f64::MAX), -hi_f64);
+
+        assert_eq!(CoreFloat::asinh(0.0_f32).to_bits(), 0.0_f32.to_bits());
+        assert_eq!(CoreFloat::asinh(-0.0_f32).to_bits(), (-0.0_f32).to_bits());
+        assert_eq!(CoreFloat::asinh(0.0_f64).to_bits(), 0.0_f64.to_bits());
+        assert_eq!(CoreFloat::asinh(-0.0_f64).to_bits(), (-0.0_f64).to_bits());
+        assert_eq!(CoreFloat::asinh(f64::INFINITY), f64::INFINITY);
+        assert_eq!(CoreFloat::asinh(f64::NEG_INFINITY), f64::NEG_INFINITY);
+        assert!(CoreFloat::asinh(f64::NAN).is_nan());
+    }
+
+    #[test]
+    fn acosh_large_near_one_and_domain() {
+        let hi_f32 = CoreFloat::acosh(f32::MAX);
+        assert!(hi_f32.is_finite());
+        assert!(CoreFloat::abs(hi_f32 - 89.415985_f32) < 1e-4);
+
+        let hi_f64 = CoreFloat::acosh(f64::MAX);
+        assert!(hi_f64.is_finite());
+        assert!(CoreFloat::abs(hi_f64 - 710.4758600739439_f64) < 1e-12);
+
+        // x = 1 + 2^-50: acosh(1 + t) ~= sqrt(2t) = 2^-25 * sqrt(2)
+        let t = CoreFloat::powi(2.0_f64, -50);
+        let expected = CoreFloat::powi(2.0_f64, -25) * CoreFloat::sqrt(2.0_f64);
+        let actual = CoreFloat::acosh(1.0_f64 + t);
+        assert!(CoreFloat::abs(actual - expected) / expected < 1e-14);
+
+        assert_eq!(CoreFloat::acosh(1.0_f32), 0.0_f32);
+        assert_eq!(CoreFloat::acosh(1.0_f64), 0.0_f64);
+        assert!(CoreFloat::acosh(0.999999_f32).is_nan());
+        assert!(CoreFloat::acosh(-1.0_f64).is_nan());
+        assert_eq!(CoreFloat::acosh(f64::INFINITY), f64::INFINITY);
+        assert!(CoreFloat::acosh(f64::NEG_INFINITY).is_nan());
+        assert!(CoreFloat::acosh(f64::NAN).is_nan());
+    }
+
+    #[test]
+    fn atanh_symmetry_near_poles_and_domain() {
+        let near_one_f32 = f32::from_bits(1.0_f32.to_bits() - 1);
+        assert_eq!(
+            CoreFloat::atanh(-near_one_f32),
+            -CoreFloat::atanh(near_one_f32)
+        );
+        assert!(CoreFloat::abs(CoreFloat::atanh(-near_one_f32) - (-8.6643397_f32)) < 1e-5);
+
+        let near_one_f64 = f64::from_bits(1.0_f64.to_bits() - 1);
+        assert_eq!(
+            CoreFloat::atanh(-near_one_f64),
+            -CoreFloat::atanh(near_one_f64)
+        );
+        assert!(
+            CoreFloat::abs(CoreFloat::atanh(-near_one_f64) - (-18.714973875118524_f64)) < 1e-12
+        );
+
+        assert_eq!(CoreFloat::atanh(0.0_f32).to_bits(), 0.0_f32.to_bits());
+        assert_eq!(CoreFloat::atanh(-0.0_f32).to_bits(), (-0.0_f32).to_bits());
+        assert_eq!(CoreFloat::atanh(1.0_f64), f64::INFINITY);
+        assert_eq!(CoreFloat::atanh(-1.0_f64), f64::NEG_INFINITY);
+        assert!(CoreFloat::atanh(1.5_f64).is_nan());
+        assert!(CoreFloat::atanh(-1.5_f64).is_nan());
+        assert!(CoreFloat::atanh(f64::INFINITY).is_nan());
+        assert!(CoreFloat::atanh(f64::NEG_INFINITY).is_nan());
+        assert!(CoreFloat::atanh(f64::NAN).is_nan());
     }
 }
